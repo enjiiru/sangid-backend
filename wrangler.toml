@@ -1,0 +1,34 @@
+# SangID Backend — konfigurasi Cloudflare Worker
+# © SangKarya
+# Ganti database_id setelah `wrangler d1 create sangid`.
+# Secret JANGAN ditulis di sini: pakai `wrangler secret put NAMA` (lihat README).
+
+name = "sangid-backend"
+main = "src/index.ts"
+compatibility_date = "2026-12-29"
+workers_dev = true
+
+[vars]
+# Client ID Google OAuth (boleh lebih dari satu, pisah koma: web + Android).
+GOOGLE_CLIENT_IDS = "GANTI_DENGAN_GOOGLE_CLIENT_ID"
+# Origin web yang boleh akses API (pisah koma).
+CORS_ORIGINS = "https://app.contoh.id"
+# Email admin SangID + email pemilik (Premium Demo/Pemilik semua aplikasi).
+ADMIN_EMAILS = "GANTI_EMAIL_ADMIN"
+OWNER_EMAILS = "GANTI_EMAIL_PEMILIK"
+# "false" = Midtrans sandbox, "true" = production.
+MIDTRANS_IS_PRODUCTION = "false"
+# Halaman tujuan setelah pembayaran Snap selesai (opsional).
+# PAYMENT_FINISH_URL = "https://app.contoh.id/pembayaran/selesai"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sangid"
+database_id = "GANTI_DENGAN_DATABASE_ID_DARI_WRANGLER_D1_CREATE"
+migrations_dir = "migrations"
+
+# Secret yang wajib diisi lewat `wrangler secret put`:
+#   SESSION_SECRET            (acak panjang, untuk JWT sesi)
+#   ENTITLEMENT_PRIVATE_KEY   (Ed25519 PKCS8 base64url, tanda tangan lisensi)
+#   ENTITLEMENT_PUBLIC_KEY    (Ed25519 raw public key base64url)
+#   MIDTRANS_SERVER_KEY       (server key Midtrans sandbox/production)

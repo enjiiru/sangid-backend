@@ -1,0 +1,6 @@
+# Salin jadi .dev.vars untuk `wrangler dev` lokal. JANGAN commit .dev.vars.
+# Nilai di bawah contoh kosong, bukan secret asli.
+SESSION_SECRET=
+ENTITLEMENT_PRIVATE_KEY=
+ENTITLEMENT_PUBLIC_KEY=
+MIDTRANS_SERVER_KEY=
