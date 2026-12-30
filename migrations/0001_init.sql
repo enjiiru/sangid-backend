@@ -156,7 +156,7 @@ CREATE INDEX idx_usage_res_user ON usage_reservations(user_id, month);
 -- Gencumasi: subscription saja, tanpa Lifetime customer.
 INSERT INTO plans (app, plan, lifetime_founder_price, lifetime_normal_price, monthly_price) VALUES
   ('catatan-ojol','standar', 0, 0, NULL),
-  ('catatan-ojol','premium', 349000, 499000, NULL),
+  ('catatan-ojol','premium', 30000, 75000, NULL),
   ('vizelaizer','standar', 0, 0, NULL),
   ('vizelaizer','premium', 50000, 100000, NULL),
   ('vizel','standar', NULL, NULL, 39000),

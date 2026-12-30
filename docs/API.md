@@ -115,7 +115,8 @@ Catatan Ojol & VIZELAIZER hanya `standar` (Free, checkout ditolak
 subscription + `semua` (bundle semua tier, Lifetime); Gencumasi
 `standar`/`pro`/`premium` subscription saja (Lifetime ditolak
 `lifetime_tidak_tersedia`). Paket yang tidak ada untuk aplikasi itu
-ditolak `input_tidak_valid`.
+ditolak `input_tidak_valid`. Catatan Ojol Premium Lifetime: diskon
+Rp30.000, normal Rp75.000 sekali bayar (keputusan Sang 2026-12-30).
 ```json
 { "app": "vizel", "plan": "semua", "billing": "lifetime" }
 ```

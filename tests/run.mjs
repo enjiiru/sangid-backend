@@ -122,6 +122,10 @@ const bundle = computePrice({ app: "vizel", plan: "semua", billing: "lifetime", 
 check("bundle VIZEL semua tier Founder 2.499.000", bundle.amount === 2499000 && bundle.founder === true);
 const bundleNormal = computePrice({ app: "vizel", plan: "semua", billing: "lifetime", founderActive: false, current: null, now: Date.now() });
 check("bundle VIZEL normal 3.499.000", bundleNormal.amount === 3499000);
+const ojolDiskon = computePrice({ app: "catatan-ojol", plan: "premium", billing: "lifetime", founderActive: true, current: null, now: Date.now() });
+check("Catatan Ojol Premium Lifetime diskon 30.000", ojolDiskon.amount === 30000);
+const ojolNormal = computePrice({ app: "catatan-ojol", plan: "premium", billing: "lifetime", founderActive: false, current: null, now: Date.now() });
+check("Catatan Ojol Premium Lifetime normal 75.000", ojolNormal.amount === 75000);
 for (const [nama, args] of [
   ["Standar Free tanpa checkout", { app: "catatan-ojol", plan: "standar", billing: "lifetime" }],
   ["Pro Catatan Ojol tidak ada", { app: "catatan-ojol", plan: "pro", billing: "lifetime" }],
@@ -138,7 +142,7 @@ for (const [nama, args] of [
 const now = Date.now();
 sqlite.prepare("UPDATE promo SET founder_starts_at=?, founder_ends_at=? WHERE id=1").run(now - 1000, now + 30 * 24 * 3600e3);
 
-// 4. Checkout Catatan Ojol Premium Founder -> harga server 349rb, Snap dipanggil
+// 4. Checkout Catatan Ojol Premium diskon -> harga server 30rb, Snap dipanggil
 r = await call("POST", "/orders", { token: andi2, body: { app: "catatan-ojol", plan: "standar", billing: "lifetime" } });
 check("checkout Standar Free ditolak (gratis, tanpa checkout)", r.status === 400, JSON.stringify(r.json));
 r = await call("POST", "/orders", { token: andi2, body: { app: "catatan-ojol", plan: "pro", billing: "lifetime" } });
@@ -146,12 +150,12 @@ check("checkout Pro Catatan Ojol ditolak (tier tidak ada)", r.status === 400, JS
 r = await call("POST", "/orders", { token: andi2, body: { app: "gencumasi", plan: "premium", billing: "lifetime" } });
 check("checkout Lifetime Gencumasi ditolak", r.status === 400, JSON.stringify(r.json));
 r = await call("POST", "/orders", { token: andi2, body: { app: "catatan-ojol", plan: "premium", billing: "lifetime", amount: 1 } });
-check("checkout harga dari server (bukan dari client)", r.status === 201 && r.json.amount === 349000 && r.json.founder === true, JSON.stringify(r.json));
-check("Snap Midtrans dipanggil dengan nominal server", snapCalls.at(-1).transaction_details.gross_amount === 349000);
+check("checkout harga dari server (bukan dari client)", r.status === 201 && r.json.amount === 30000 && r.json.founder === true, JSON.stringify(r.json));
+check("Snap Midtrans dipanggil dengan nominal server", snapCalls.at(-1).transaction_details.gross_amount === 30000);
 const order1 = r.json.order_id;
 
 // 5. Webhook signature salah ditolak
-r = await webhook(order1, 349000, "settlement", { badSig: true });
+r = await webhook(order1, 30000, "settlement", { badSig: true });
 check("webhook signature salah ditolak", r.status === 403);
 
 // 6. Webhook nominal tidak cocok ditolak
@@ -159,7 +163,7 @@ r = await webhook(order1, 1000, "settlement");
 check("webhook nominal tidak cocok ditolak", r.status === 400);
 
 // 7. Webhook sukses mengaktifkan lisensi + klaim slot Founder sekali
-r = await webhook(order1, 349000, "settlement", { txId: "tx-1" });
+r = await webhook(order1, 30000, "settlement", { txId: "tx-1" });
 check("webhook sukses diterima", r.status === 200);
 r = await call("GET", "/me/licenses", { token: andi2 });
 const licOjol = r.json.licenses.find((l) => l.app === "catatan-ojol");
@@ -168,9 +172,9 @@ let slots = sqlite.prepare("SELECT claimed FROM promo_slots WHERE app='catatan-o
 check("slot Founder berkurang sekali", slots.claimed === 1);
 
 // 8. Webhook dobel idempoten (event sama + settlement ulang transaksi lain)
-r = await webhook(order1, 349000, "settlement", { txId: "tx-1" });
+r = await webhook(order1, 30000, "settlement", { txId: "tx-1" });
 check("webhook dobel terdeteksi duplikat", r.status === 200 && r.json.duplicate === true);
-r = await webhook(order1, 349000, "settlement", { txId: "tx-1b" });
+r = await webhook(order1, 30000, "settlement", { txId: "tx-1b" });
 slots = sqlite.prepare("SELECT claimed FROM promo_slots WHERE app='catatan-ojol'").get();
 const paidOrders = sqlite.prepare("SELECT COUNT(*) n FROM orders WHERE status='paid'").get();
 check("settlement ulang tidak mengklaim slot lagi", slots.claimed === 1 && paidOrders.n === 1);
@@ -240,10 +244,10 @@ check("bukan admin ditolak dari /admin", r.status === 403);
 r = await call("POST", "/auth/google", { body: { id_token: await googleToken({ sub: "google-admin", email: "admin@sangid.id" }) } });
 const admin = r.json.access_token;
 r = await call("GET", "/admin/summary", { token: admin });
-check("admin bisa lihat ringkasan", r.status === 200 && r.json.revenue_total === 349000 + 49000, JSON.stringify(r.json));
+check("admin bisa lihat ringkasan", r.status === 200 && r.json.revenue_total === 30000 + 49000, JSON.stringify(r.json));
 
 // 15. Refund penuh mencabut lisensi
-r = await webhook(order1, 349000, "refund", { txId: "tx-refund" });
+r = await webhook(order1, 30000, "refund", { txId: "tx-refund" });
 r = await call("GET", "/me/licenses", { token: andi2 });
 const licAfterRefund = r.json.licenses.find((l) => l.app === "catatan-ojol");
 check("refund penuh mencabut lisensi", licAfterRefund.status === "revoked");

@@ -20,7 +20,7 @@ export const CATALOG = {
     name: "Catatan Ojol", subscription: false, founderSlots: 100,
     plans: {
       standar: { lifetime: [0, 0], monthly: null, free: true },
-      premium: { lifetime: [349000, 499000], monthly: null },
+      premium: { lifetime: [30000, 75000], monthly: null }, // diskon Rp30.000, normal Rp75.000 (keputusan Sang 2026-12-30)
     },
   },
   vizelaizer: {

@@ -61,7 +61,8 @@ Kontrak API lengkap ada di [docs/API.md](docs/API.md).
 
 - **Catatan Ojol & VIZELAIZER: 2 tier** — Standar (Free, harga 0, tanpa
   checkout) + Premium **Lifetime** sekali bayar. Tidak ada Pro/subscription.
-  Premium Founder → normal: Catatan Ojol 349rb→499rb; VIZELAIZER 50rb→100rb.
+  Premium diskon/promo → normal: Catatan Ojol diskon 30rb→normal 75rb
+  (keputusan Sang 2026-12-30); VIZELAIZER 50rb→100rb.
 - **VIZEL: 3 tier subscription** 39rb/79rb/129rb per bulan (tahunan bayar
   10 bulan) + bundle **Semua Tier Lifetime** (`plan: "semua"`) 2.499jt→3.499jt,
   sedikit di atas Premium Lifetime lama, dengan lifetime update + Early
@@ -69,7 +70,8 @@ Kontrak API lengkap ada di [docs/API.md](docs/API.md).
 - **Gencumasi: subscription saja** 49rb/99rb/199rb per bulan, kuota
   10/30/100 proyek/bulan, **tanpa Lifetime customer** (owner tetap Premium
   Demo/Pemilik).
-- Promo Founder berakhir **5 Januari 2027** atau slot habis (Ojol 100,
+- Promo Founder berakhir **5 Januari 2027** atau slot habis (slot harga
+  diskon Catatan Ojol 100,
   VIZELAIZER 100, VIZEL 50, Gencumasi 20), badge Founder, upgrade bayar
   selisih, kredit sisa subscription saat pindah ke bundle Lifetime. Slot
   Gencumasi berlaku untuk subscription Founder (harga subscription tetap).
