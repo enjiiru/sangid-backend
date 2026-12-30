@@ -4,7 +4,8 @@ Base URL: alamat Worker (mis. `https://api.sangid.id`).
 Semua body JSON. Error berbentuk `{ "error": { "code": "...", "message": "..." } }`.
 © SangKarya
 
-App: `vizel` | `vizelaizer` | `catatan-ojol` | `gencumasi`.
+App lisensi: `vizel` | `vizelaizer` | `catatan-ojol` | `gencumasi`.
+App laporan bug: kedelapan aplikasi SangKarya (lihat `POST /bug-reports`).
 Paket: `standar` | `pro` | `premium`. Billing: `monthly` | `yearly` | `lifetime`
 (Catatan Ojol & VIZELAIZER hanya `lifetime`).
 
@@ -19,6 +20,44 @@ Katalog paket + harga + fitur + sisa slot Founder per aplikasi.
 ### GET /.well-known/entitlement-keys
 Kunci publik Ed25519 untuk verifikasi token lisensi offline di aplikasi.
 `{ "keys": [{ "kid": "sangid-1", "alg": "EdDSA", "public_key_raw_b64url": "..." }] }`
+
+## Laporkan Bug (publik, semua aplikasi)
+
+### POST /bug-reports
+Tanpa login, dari dialog "Laporkan Bug" aplikasi mana pun. Kontrak bersama:
+```json
+{ "app": "vizel", "app_version": "1.4.2", "platform": "android",
+  "error_message": "Render gagal: encoder null", "error_stack": "Error: ...",
+  "occurred_at": "2026-12-30T08:00:00.000Z", "user_note": "Pas ekspor 1080p",
+  "image": { "name": "bukti.png", "mime": "image/png", "data_base64": "..." },
+  "website": "" }
+```
+- `app` wajib salah satu: `vizel` | `vizelaizer` | `catatan-ojol` |
+  `gencumasi` | `vokalizer` | `granulizer` | `fixel` | `sangid-admin`.
+- `error_message` wajib (maks 2.000 karakter, lebihnya dipotong);
+  `error_stack` maks 20.000, `user_note` maks 2.000, `app_version`/`platform`
+  maks 64. `occurred_at` epoch ms atau ISO string.
+- `image` opsional/`null`: PNG/JPEG/WebP, maks 2 MB, magic bytes dicek.
+  Kebesaran → 413 `gambar_terlalu_besar`.
+- `website` adalah honeypot anti-bot: wajib kosong/absen, tidak ditampilkan
+  ke pengguna.
+- Anti-spam: dedupe hash `app`+error dalam 10 menit (response membawa
+  `duplicate: true` dan `report_id` lama), rate limit per IP (hash bergaram,
+  IP mentah tidak disimpan) maks 10 laporan/10 menit dan 30/hari → 429.
+
+Response 201:
+```json
+{ "ok": true, "report_id": "bug_...", "delivery": "stored" }
+```
+`delivery: "stored"` = tersimpan di server, email tujuan belum diatur admin.
+`delivery: "queued_email"` = email tujuan sudah diatur; laporan menunggu/
+sudah diteruskan ke layanan email. **Email tujuan tidak pernah ada di
+response ini dan tidak ditampilkan di dialog aplikasi.** Pengiriman email
+sungguhan hanya terjadi bila email tujuan (settings admin) DAN layanan kirim
+(`RESEND_API_KEY` + `BUG_REPORT_FROM_EMAIL`) terkonfigurasi; bila belum,
+laporan tetap tersimpan dan terlihat di Admin, tidak diklaim terkirim.
+Bila backend tidak terjangkau, aplikasi mengantre laporan secara lokal dan
+mengirim ulang nanti.
 
 ## Auth
 
@@ -120,3 +159,19 @@ dicabut; parsial ditandai untuk admin.
 - `PUT /admin/promo`
   `{ founder_starts_at, founder_ends_at, slots?: { "vizel": 50 } }`
   (epoch ms; atur 30 hari saat launch).
+- `GET /admin/bug-reports?app=&status=&unread=1&limit=&offset=` → daftar
+  laporan bug (tanpa data gambar/IP). Status: `stored` (tersimpan, email
+  tujuan belum diatur), `queued_email` (menunggu layanan email), `emailed`
+  (sudah diteruskan ke layanan email).
+- `GET /admin/bug-reports/:id` → detail + `error_stack` + gambar utuh
+  (`image.data_base64`).
+- `POST /admin/bug-reports/:id/read` `{ "read": true|false }` dan
+  `POST /admin/bug-reports/:id/resolve` `{ "resolved": true|false }`
+  tandai dibaca/selesai.
+- `GET /admin/settings` →
+  `{ settings: { bug_report_email }, bug_report_email, sender_configured,
+  email_delivery_configured }`. Awalnya `bug_report_email` kosong.
+- `PUT /admin/settings` `{ "bug_report_email": "laporan@contoh.id" }`
+  (kosong untuk menghapus; format divalidasi; tercatat audit tanpa menyalin
+  alamatnya). Email ini hanya untuk Admin — tidak ditampilkan ke
+  customer/aplikasi dan tidak masuk response publik mana pun.

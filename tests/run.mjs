@@ -2,7 +2,7 @@
 // JWKS Google dan Snap Midtrans di-mock. Jalankan: npm test
 // © SangKarya
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import worker from "../src/index.ts";
 import { computePrice, midtransSignature, verifyEntitlement, b64url } from "../src/lib.ts";
 
@@ -14,7 +14,8 @@ function check(name, cond, extra = "") {
 
 // --- adapter D1 di atas node:sqlite ---
 const sqlite = new DatabaseSync(":memory:");
-sqlite.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
+for (const f of readdirSync(new URL("../migrations/", import.meta.url)).filter((x) => x.endsWith(".sql")).sort())
+  sqlite.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
 const DB = {
   prepare(sql) {
     return {
@@ -50,12 +51,16 @@ async function googleToken({ sub = "google-123", email = "andi@example.com", aud
 }
 
 const MIDTRANS_KEY = "SB-Mid-server-test";
-let snapCalls = [];
+let snapCalls = [], resendCalls = [];
 globalThis.fetch = async (url, opts = {}) => {
   if (String(url).includes("googleapis.com/oauth2")) return Response.json({ keys: [gJwk] });
   if (String(url).includes("midtrans.com/snap")) {
     snapCalls.push(JSON.parse(opts.body));
     return Response.json({ token: "snap-token-test", redirect_url: "https://app.sandbox.midtrans.com/snap/test" });
+  }
+  if (String(url).includes("api.resend.com")) {
+    resendCalls.push(JSON.parse(opts.body));
+    return Response.json({ id: "email-test" });
   }
   throw new Error("fetch tidak di-mock: " + url);
 };
@@ -242,6 +247,104 @@ r = await webhook(order1, 349000, "refund", { txId: "tx-refund" });
 r = await call("GET", "/me/licenses", { token: andi2 });
 const licAfterRefund = r.json.licenses.find((l) => l.app === "catatan-ojol");
 check("refund penuh mencabut lisensi", licAfterRefund.status === "revoked");
+
+
+// 16. Laporkan Bug: publik tanpa login, email tujuan tidak pernah bocor
+const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+r = await call("POST", "/bug-reports", { body: {
+  app: "vizel", app_version: "1.4.2", platform: "android",
+  error_message: "Render gagal: encoder null", error_stack: "Error: encoder null\n at render()",
+  occurred_at: new Date().toISOString(), user_note: "Pas ekspor 1080p", image: null,
+}});
+check("laporan bug publik tersimpan (email belum diatur)",
+  r.status === 201 && r.json.ok === true && r.json.report_id && r.json.delivery === "stored",
+  JSON.stringify(r.json));
+const bug1 = r.json.report_id;
+r = await call("POST", "/bug-reports", { body: { app: "vizel", error_message: "Render gagal: encoder null", error_stack: "Error: encoder null\n at render()" } });
+check("laporan bug sama ter-dedupe", r.status === 201 && r.json.report_id === bug1 && r.json.duplicate === true, JSON.stringify(r.json));
+r = await call("POST", "/bug-reports", { body: { app: "aplikasi-asing", error_message: "boom" } });
+check("laporan bug app tidak dikenal ditolak", r.status === 400);
+r = await call("POST", "/bug-reports", { body: { app: "fixel" } });
+check("laporan bug tanpa pesan error ditolak", r.status === 400);
+r = await call("POST", "/bug-reports", { body: { app: "fixel", error_message: "boom", website: "http://spam.example" } });
+check("laporan bug honeypot terisi ditolak", r.status === 400);
+r = await call("POST", "/bug-reports", { body: { app: "fixel", error_message: "boom",
+  image: { name: "x.gif", mime: "image/gif", data_base64: PNG_1PX } } });
+check("gambar format tidak didukung ditolak", r.status === 400);
+r = await call("POST", "/bug-reports", { body: { app: "fixel", error_message: "boom",
+  image: { name: "x.png", mime: "image/png", data_base64: "A".repeat(2_900_000) } } });
+check("gambar kebesaran (>2 MB) ditolak", r.status === 413, JSON.stringify(r.json));
+r = await call("POST", "/bug-reports", { body: { app: "sangid-admin", app_version: "1.1",
+  platform: "web", error_message: "Panel admin error contoh",
+  image: { name: "bukti.png", mime: "image/png", data_base64: PNG_1PX } } });
+check("laporan bug dengan gambar PNG valid tersimpan", r.status === 201 && r.json.delivery === "stored", JSON.stringify(r.json));
+const bugImg = r.json.report_id;
+
+// Admin: daftar/detail/settings hanya admin
+r = await call("GET", "/admin/bug-reports", { token: andi2 });
+check("bukan admin ditolak dari daftar laporan bug", r.status === 403);
+r = await call("GET", "/admin/settings", { token: andi2 });
+check("bukan admin ditolak dari settings", r.status === 403);
+r = await call("GET", "/admin/settings");
+check("tanpa login ditolak dari settings", r.status === 401);
+r = await call("GET", "/admin/settings", { token: admin });
+check("email laporan bug awal kosong", r.status === 200 && r.json.bug_report_email === "" && r.json.email_delivery_configured === false, JSON.stringify(r.json));
+r = await call("PUT", "/admin/settings", { token: admin, body: { bug_report_email: "bukan-email" } });
+check("email laporan bug format salah ditolak", r.status === 400);
+r = await call("GET", "/admin/bug-reports", { token: admin });
+check("admin bisa daftar laporan bug", r.status === 200 && r.json.bug_reports.length >= 2 &&
+  r.json.bug_reports.every((b) => !("ip_hash" in b) && !(b.image && b.image.data_base64)), JSON.stringify(r.json).slice(0, 300));
+r = await call("GET", "/admin/bug-reports/" + bugImg, { token: admin });
+check("detail laporan bug berisi gambar utuh", r.status === 200 &&
+  r.json.bug_report.image.data_base64 === PNG_1PX && r.json.bug_report.status === "stored");
+
+// Email tujuan diatur tetapi layanan kirim belum: jujur queued_email, tidak bocor
+r = await call("PUT", "/admin/settings", { token: admin, body: { bug_report_email: "laporan@contoh.id" } });
+check("admin simpan email laporan bug", r.status === 200 && r.json.bug_report_email === "laporan@contoh.id" && r.json.sender_configured === false);
+const auditRow = sqlite.prepare("SELECT detail_json FROM license_events WHERE event='settings.bug_report_email_updated' ORDER BY created_at DESC").get();
+check("audit ubah email tercatat tanpa menyalin alamat", !!auditRow && !auditRow.detail_json.includes("laporan@contoh.id"));
+r = await call("POST", "/bug-reports", { body: { app: "granulizer", error_message: "Pad bunyi pecah" } });
+check("ada email tujuan, layanan belum siap: queued_email jujur",
+  r.status === 201 && r.json.delivery === "queued_email", JSON.stringify(r.json));
+check("email tujuan tidak bocor di response publik", !JSON.stringify(r.json).includes("laporan@contoh.id"));
+const bugQueued = r.json.report_id;
+r = await call("GET", "/admin/bug-reports/" + bugQueued, { token: admin });
+check("status laporan menunggu email di admin", r.json.bug_report.status === "queued_email");
+
+// Layanan kirim terkonfigurasi: email sungguhan terkirim ke tujuan settings
+env.RESEND_API_KEY = "re_test_saja";
+env.BUG_REPORT_FROM_EMAIL = "bug@contoh.id";
+r = await call("POST", "/bug-reports", { body: { app: "vokalizer", error_message: "Enhance gagal contoh",
+  image: { name: "bukti.png", mime: "image/png", data_base64: PNG_1PX } } });
+check("laporan terkirim email: response tetap kontrak publik",
+  r.status === 201 && r.json.delivery === "queued_email" && !JSON.stringify(r.json).includes("laporan@contoh.id"),
+  JSON.stringify(r.json));
+const bugEmailed = r.json.report_id;
+check("email dikirim ke tujuan settings dengan lampiran",
+  resendCalls.length === 1 && resendCalls[0].to[0] === "laporan@contoh.id" &&
+  resendCalls[0].attachments[0].content === PNG_1PX);
+r = await call("GET", "/admin/bug-reports/" + bugEmailed, { token: admin });
+check("status laporan emailed di admin", r.json.bug_report.status === "emailed");
+r = await call("GET", "/admin/settings", { token: admin });
+check("settings melaporkan pengiriman email siap", r.json.email_delivery_configured === true);
+delete env.RESEND_API_KEY; delete env.BUG_REPORT_FROM_EMAIL;
+
+// Tandai dibaca / selesai
+r = await call("POST", "/admin/bug-reports/" + bug1 + "/read", { token: admin, body: {} });
+check("admin tandai laporan dibaca", r.status === 200 && !!r.json.read_at);
+r = await call("POST", "/admin/bug-reports/" + bug1 + "/resolve", { token: admin, body: {} });
+check("admin tandai laporan selesai", r.status === 200 && !!r.json.resolved_at);
+r = await call("GET", "/admin/bug-reports?unread=1", { token: admin });
+check("filter belum dibaca tidak memuat yang selesai",
+  r.status === 200 && !r.json.bug_reports.some((b) => b.id === bug1));
+
+// Rate limit persisten: laporan berbeda-beda dari IP sama akhirnya 429
+let kenaRateLimit = false;
+for (let i = 0; i < 12 && !kenaRateLimit; i++) {
+  const rr = await call("POST", "/bug-reports", { body: { app: "gencumasi", error_message: "spam contoh " + i } });
+  if (rr.status === 429) kenaRateLimit = true;
+}
+check("rate limit laporan bug per IP bekerja", kenaRateLimit);
 
 console.log(`\nHasil: ${pass} PASS, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

@@ -1,7 +1,8 @@
 # SangID Backend
 
-Backend produksi SangID: **login Google, lisensi, dan pembayaran Midtrans**
-untuk VIZEL, VIZELAIZER, Catatan Ojol, dan Gencumasi.
+Backend produksi SangID: **login Google, lisensi, pembayaran Midtrans, dan
+laporan bug** untuk aplikasi SangKarya (VIZEL, VIZELAIZER, Catatan Ojol,
+Gencumasi, VOKALIZER, GRANULIZER, FIXEL, SangID Admin).
 © SangKarya
 
 SangID hanya untuk Admin. Customer login Google dari dalam aplikasi yang ia
@@ -15,7 +16,8 @@ sementara tetap backup file; backend ini fokus akun + lisensi + pembayaran.
   logika inti murni di `src/lib.ts` (harga, token, signature; bisa dites di Node).
 - **Cloudflare D1** (SQLite) — skema + seed katalog di `migrations/0001_init.sql`:
   users, admin, refresh token, katalog paket, promo/slot Founder, lisensi,
-  perangkat, order, event webhook, audit, kuota Gencumasi.
+  perangkat, order, event webhook, audit, kuota Gencumasi, laporan bug +
+  settings (`migrations/0003_bug_reports.sql`).
 - **Login Google**: aplikasi mengirim ID token Google; server memverifikasi
   tanda tangan RS256 lewat JWKS Google + `iss`/`aud`/`exp`. Email/paket dari
   client tidak pernah dipercaya. Sesi backend berupa JWT HS256 (1 jam) +
@@ -37,6 +39,16 @@ sementara tetap backup file; backend ini fokus akun + lisensi + pembayaran.
 - **Kuota Gencumasi** 10/30/100 proyek/bulan: `reserve` atomik sebelum
   generate, `commit` setelah berhasil, `release` bila gagal.
 - **Batas perangkat**: Catatan Ojol & VIZELAIZER hanya 1 device untuk semua tier (termasuk Premium) dan batas ini tidak ditampilkan ke user (tidak ada `device_limit` di katalog/lisensi kedua aplikasi itu). Standar 1, Pro 2, Premium 3, khusus VIZEL Premium 5 dan bundle VIZEL 5; Gencumasi Premium 3.
+- **Laporkan Bug**: `POST /bug-reports` publik tanpa login untuk kedelapan
+  aplikasi (kontrak di [docs/API.md](docs/API.md)): validasi app/teks/gambar
+  (PNG/JPEG/WebP maks 2 MB, disimpan terpotong-potong di D1), honeypot,
+  dedupe 10 menit, rate limit per IP (hash bergaram). Email tujuan diatur
+  admin di `PUT /admin/settings` (awal kosong, hanya admin yang melihat,
+  tidak pernah dikembalikan ke client publik). Email sungguhan hanya
+  dikirim bila email tujuan DAN layanan kirim terkonfigurasi
+  (`RESEND_API_KEY` secret + `BUG_REPORT_FROM_EMAIL`); bila belum, status
+  jujur `stored`/`queued_email` dan laporan dibaca dari Admin
+  (`GET /admin/bug-reports`, tandai dibaca/selesai).
 - Akun pemilik (`OWNER_EMAILS`) otomatis **Premium Demo/Pemilik** semua
   aplikasi, tidak dihitung penjualan/slot/pendapatan.
 - Keamanan: CORS allowlist dari env, rate limit sederhana, validasi input,
@@ -49,7 +61,7 @@ Kontrak API lengkap ada di [docs/API.md](docs/API.md).
 
 - **Catatan Ojol & VIZELAIZER: 2 tier** — Standar (Free, harga 0, tanpa
   checkout) + Premium **Lifetime** sekali bayar. Tidak ada Pro/subscription.
-  Premium Founder → normal: Catatan Ojol 349rb→499rb; VIZELAIZER 229rb→349rb.
+  Premium Founder → normal: Catatan Ojol 349rb→499rb; VIZELAIZER 50rb→100rb.
 - **VIZEL: 3 tier subscription** 39rb/79rb/129rb per bulan (tahunan bayar
   10 bulan) + bundle **Semua Tier Lifetime** (`plan: "semua"`) 2.499jt→3.499jt,
   sedikit di atas Premium Lifetime lama, dengan lifetime update + Early
@@ -74,7 +86,9 @@ Menjalankan Worker asli di Node dengan SQLite lokal (adapter D1), JWKS Google
 dan Snap Midtrans di-mock: token Google palsu ditolak, harga dari server,
 webhook signature salah/nominal tidak cocok ditolak, webhook sukses
 mengaktifkan lisensi, webhook dobel idempoten, slot Founder sekali, batas
-perangkat, kuota Gencumasi, entitlement valid/kedaluwarsa, refund mencabut.
+perangkat, kuota Gencumasi, entitlement valid/kedaluwarsa, refund mencabut,
+laporan bug (sukses/validasi/gambar kebesaran/dedupe/rate limit, email
+tujuan tidak bocor di response publik, settings admin, kirim email mock).
 
 Cek juga dengan Wrangler + D1 lokal sungguhan:
 
@@ -115,6 +129,10 @@ npx wrangler secret put SESSION_SECRET            # acak panjang
 npx wrangler secret put ENTITLEMENT_PRIVATE_KEY   # dari gen di atas
 npx wrangler secret put ENTITLEMENT_PUBLIC_KEY
 npx wrangler secret put MIDTRANS_SERVER_KEY       # sandbox dulu
+# Opsional, untuk email laporan bug (tanpa ini laporan tetap tersimpan):
+npx wrangler secret put RESEND_API_KEY            # API key Resend
+# lalu isi BUG_REPORT_FROM_EMAIL di [vars] wrangler.toml (domain terverifikasi
+# di Resend), dan email tujuan laporan di SangID Admin > Pengaturan.
 npm run db:migrate:remote
 npm run deploy
 ```
@@ -137,6 +155,9 @@ Notification URL**: `https://<alamat-worker>/webhooks/midtrans`.
 - [ ] Notification URL production terpasang dan teruji satu transaksi kecil.
 - [ ] Promo Founder diatur tanggalnya lewat `PUT /admin/promo` (berakhir 5 Januari 2027).
 - [ ] `CORS_ORIGINS` hanya domain aplikasi sendiri.
+- [ ] Email laporan bug diisi di Admin + `RESEND_API_KEY`/`BUG_REPORT_FROM_EMAIL`
+      terkonfigurasi, teruji satu laporan masuk email (tanpa ini status
+      laporan `stored`/`queued_email`, dibaca dari Admin).
 - [ ] Backup D1 berkala (`wrangler d1 export sangid --remote`).
 - [ ] Kunci entitlement privat dibackup aman di luar repo (kehilangan kunci =
       semua token offline lama tidak bisa diterbitkan ulang dengan kunci sama).

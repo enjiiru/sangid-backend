@@ -267,3 +267,112 @@ export function monthKey(ms) {
   const d = new Date(ms);
   return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0");
 }
+
+// ---------- Laporkan Bug (kontrak bersama semua aplikasi SangKarya) ----------
+// POST /bug-reports publik tanpa login. Email tujuan TIDAK PERNAH ada di
+// response publik dan tidak ditampilkan di dialog aplikasi mana pun.
+export const BUG_REPORT_APPS = [
+  "vizel", "vizelaizer", "catatan-ojol", "gencumasi",
+  "vokalizer", "granulizer", "fixel", "sangid-admin",
+];
+export const BUG_REPORT_IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp"];
+export const BUG_REPORT_LIMITS = {
+  appVersion: 64,
+  platform: 64,
+  errorMessage: 2000,
+  errorStack: 20000,
+  userNote: 2000,
+  imageName: 120,
+  imageBytes: 2 * 1024 * 1024, // gambar maks ~2 MB (ukuran file hasil decode)
+};
+
+export function isValidEmail(v) {
+  return typeof v === "string" && v.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
+}
+
+function bugText(v, name, max, { required = false } = {}) {
+  if (v === undefined || v === null) {
+    if (required) throw err("input_kurang", "Field wajib: " + name);
+    return null;
+  }
+  if (typeof v !== "string") throw err("input_tidak_valid", "Field " + name + " harus teks");
+  const s = v.trim();
+  if (required && !s) throw err("input_kurang", "Field wajib: " + name);
+  if (!s) return null;
+  // Teks kepanjangan dipotong, bukan ditolak: laporan tetap sampai.
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+function bugImage(image) {
+  if (image === undefined || image === null) return null;
+  if (typeof image !== "object" || Array.isArray(image))
+    throw err("gambar_tidak_valid", "Field image harus objek atau null");
+  const mime = typeof image.mime === "string" ? image.mime.trim().toLowerCase() : "";
+  if (!BUG_REPORT_IMAGE_MIMES.includes(mime))
+    throw err("gambar_tidak_valid", "Format gambar harus PNG, JPEG, atau WebP");
+  let data = typeof image.data_base64 === "string" ? image.data_base64.trim() : "";
+  const dataUrl = /^data:[^;,]+;base64,(.*)$/s.exec(data);
+  if (dataUrl) data = dataUrl[1].replace(/\s+/g, "");
+  if (!data) throw err("gambar_tidak_valid", "Data gambar kosong");
+  // Tolak sebelum decode penuh bila jelas kebesaran (base64 ~4/3 ukuran file).
+  const maxB64 = Math.ceil(BUG_REPORT_LIMITS.imageBytes / 3) * 4;
+  if (data.length > maxB64)
+    throw err("gambar_terlalu_besar", "Gambar terlalu besar, maksimal 2 MB", 413);
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1)
+    throw err("gambar_tidak_valid", "Data gambar bukan base64 yang valid");
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const size = Math.floor((data.length * 3) / 4) - padding;
+  if (size <= 0) throw err("gambar_tidak_valid", "Data gambar kosong");
+  if (size > BUG_REPORT_LIMITS.imageBytes)
+    throw err("gambar_terlalu_besar", "Gambar terlalu besar, maksimal 2 MB", 413);
+  // Cek magic bytes agar mime tidak bisa dipalsukan sembarangan.
+  let head;
+  try { head = atob(data.slice(0, 24)); } catch {
+    throw err("gambar_tidak_valid", "Data gambar bukan base64 yang valid");
+  }
+  const magicOk =
+    (mime === "image/png" && head.charCodeAt(0) === 0x89 && head.slice(1, 4) === "PNG") ||
+    (mime === "image/jpeg" && head.charCodeAt(0) === 0xff && head.charCodeAt(1) === 0xd8) ||
+    (mime === "image/webp" && head.slice(0, 4) === "RIFF" && head.slice(8, 12) === "WEBP");
+  if (!magicOk) throw err("gambar_tidak_valid", "Isi gambar tidak cocok dengan formatnya");
+  const ext = mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : "webp";
+  let name = typeof image.name === "string" ? image.name : "";
+  name = name.split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, "").trim()
+    .slice(0, BUG_REPORT_LIMITS.imageName);
+  if (!name) name = "tangkapan-layar." + ext;
+  return { name, mime, data_base64: data, size };
+}
+
+// Validasi + normalisasi laporan bug. Melempar err() bila tidak valid.
+// Field honeypot ("website"/"honeypot") wajib kosong/absen: manusia tidak
+// pernah mengisinya (field tersembunyi di dialog), bot biasanya mengisi.
+export function validateBugReport(b, now = Date.now()) {
+  if (!b || typeof b !== "object" || Array.isArray(b))
+    throw err("input_tidak_valid", "Body harus objek JSON laporan bug");
+  for (const field of ["website", "honeypot"]) {
+    const v = b[field];
+    if (v !== undefined && v !== null && String(v).trim() !== "")
+      throw err("laporan_tidak_valid", "Laporan tidak valid");
+  }
+  const app = typeof b.app === "string" ? b.app.trim().toLowerCase() : "";
+  if (!BUG_REPORT_APPS.includes(app))
+    throw err("app_tidak_dikenal", "Aplikasi tidak dikenal");
+  let occurredAt = null;
+  if (b.occurred_at !== undefined && b.occurred_at !== null && b.occurred_at !== "") {
+    const t = typeof b.occurred_at === "number" ? b.occurred_at : Date.parse(String(b.occurred_at));
+    if (!Number.isFinite(t) || t <= 0)
+      throw err("input_tidak_valid", "Field occurred_at tidak valid");
+    occurredAt = Math.min(Math.round(t), now); // jam client masa depan dijepit ke sekarang
+  }
+  return {
+    app,
+    app_version: bugText(b.app_version, "app_version", BUG_REPORT_LIMITS.appVersion),
+    platform: bugText(b.platform, "platform", BUG_REPORT_LIMITS.platform),
+    error_message: bugText(b.error_message, "error_message", BUG_REPORT_LIMITS.errorMessage, { required: true }),
+    error_stack: bugText(b.error_stack, "error_stack", BUG_REPORT_LIMITS.errorStack),
+    occurred_at: occurredAt,
+    user_note: bugText(b.user_note, "user_note", BUG_REPORT_LIMITS.userNote),
+    image: bugImage(b.image),
+  };
+}

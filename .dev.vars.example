@@ -4,3 +4,6 @@ SESSION_SECRET=
 ENTITLEMENT_PRIVATE_KEY=
 ENTITLEMENT_PUBLIC_KEY=
 MIDTRANS_SERVER_KEY=
+# Opsional: kirim email laporan bug (kosong = laporan tersimpan saja)
+RESEND_API_KEY=
+BUG_REPORT_FROM_EMAIL=

@@ -18,6 +18,10 @@ ADMIN_EMAILS = "GANTI_EMAIL_ADMIN"
 OWNER_EMAILS = "GANTI_EMAIL_PEMILIK"
 # "false" = Midtrans sandbox, "true" = production.
 MIDTRANS_IS_PRODUCTION = "false"
+# Pengirim email laporan bug (opsional; domain harus terverifikasi di Resend).
+# Email TUJUAN laporan diatur admin di SangID Admin, bukan di sini, dan tidak
+# pernah ditampilkan ke aplikasi/customer.
+# BUG_REPORT_FROM_EMAIL = "bug@sangid.id"
 # Halaman tujuan setelah pembayaran Snap selesai (opsional).
 # PAYMENT_FINISH_URL = "https://app.contoh.id/pembayaran/selesai"
 
@@ -32,3 +36,4 @@ migrations_dir = "migrations"
 #   ENTITLEMENT_PRIVATE_KEY   (Ed25519 PKCS8 base64url, tanda tangan lisensi)
 #   ENTITLEMENT_PUBLIC_KEY    (Ed25519 raw public key base64url)
 #   MIDTRANS_SERVER_KEY       (server key Midtrans sandbox/production)
+#   RESEND_API_KEY            (opsional, kirim email laporan bug)

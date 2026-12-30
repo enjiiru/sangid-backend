@@ -7,6 +7,7 @@ import {
   err, sha256Hex, timingSafeEqual, randomToken, newId, signSessionJwt,
   verifySessionJwt, signEntitlement, verifyGoogleIdToken, midtransSignature,
   periodFor, monthKey,
+  validateBugReport, isValidEmail,
 } from "./lib.ts";
 
 const SESSION_TTL_SEC = 60 * 60;          // access token 1 jam
@@ -53,6 +54,121 @@ const run = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();
 async function audit(env, { licenseId = null, userId = null, app = null, event, detail = null, actor = "system" }) {
   await run(env, "INSERT INTO license_events (id,license_id,user_id,app,event,detail_json,actor,created_at) VALUES (?,?,?,?,?,?,?,?)",
     newId("evt"), licenseId, userId, app, event, detail ? JSON.stringify(detail) : null, actor, Date.now());
+}
+
+
+// ---------- Laporkan Bug ----------
+// Email tujuan hanya dibaca dari settings D1 (diisi admin) dan hanya dipakai
+// server saat mengirim; tidak pernah masuk response publik / dialog aplikasi.
+async function getSetting(env, key) {
+  const row = await first(env, "SELECT value FROM settings WHERE key=?", key);
+  return row && row.value ? String(row.value) : "";
+}
+function bugSenderConfigured(env) {
+  return !!(env.RESEND_API_KEY && env.BUG_REPORT_FROM_EMAIL);
+}
+async function sendBugReportEmail(env, report, destination) {
+  const lines = [
+    "Laporan bug baru dari aplikasi SangKarya.",
+    "",
+    "Aplikasi: " + report.app + (report.app_version ? " v" + report.app_version : ""),
+    "Platform: " + (report.platform || "-"),
+    "Waktu kejadian: " + (report.occurred_at ? new Date(report.occurred_at).toISOString() : "-"),
+    "ID laporan: " + report.id,
+    "",
+    "Pesan error:",
+    report.error_message,
+  ];
+  if (report.error_stack) lines.push("", "Stack:", report.error_stack);
+  if (report.user_note) lines.push("", "Keterangan pengguna:", report.user_note);
+  if (report.image) lines.push("", "Gambar terlampir: " + report.image.name);
+  const payload = {
+    from: env.BUG_REPORT_FROM_EMAIL,
+    to: [destination],
+    subject: ("[Bug " + report.app + "] " + report.error_message).slice(0, 180),
+    text: lines.join("\n"),
+  };
+  if (report.image) payload.attachments = [{
+    filename: report.image.name, content: report.image.data_base64,
+    content_type: report.image.mime,
+  }];
+  const resp = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + env.RESEND_API_KEY },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error("layanan email menolak (HTTP " + resp.status + ")");
+}
+
+async function handleBugReport(req, env, ip) {
+  const len = Number(req.headers.get("content-length") || 0);
+  if (len > 3_500_000) throw err("laporan_terlalu_besar", "Laporan terlalu besar", 413);
+  rateLimit(ip, "bug-reports", 30, 60e3, Date.now());
+  const report = validateBugReport(await body(req));
+  const now = Date.now();
+  const dedupeHash = await sha256Hex(
+    report.app + "\n" + report.error_message + "\n" + (report.error_stack || "").slice(0, 500));
+  // Dedupe: error yang sama dari aplikasi yang sama dalam 10 menit = laporan
+  // yang sama (mis. user menekan Kirim dua kali / aplikasi retry).
+  const dup = await first(env,
+    "SELECT id,status FROM bug_reports WHERE dedupe_hash=? AND created_at>? ORDER BY created_at DESC LIMIT 1",
+    dedupeHash, now - 10 * 60e3);
+  if (dup) return { ok: true, report_id: dup.id,
+    delivery: dup.status === "stored" ? "stored" : "queued_email", duplicate: true };
+  // Rate limit persisten per IP (hash bergaram; IP mentah tidak disimpan):
+  // maks 10 laporan / 10 menit dan 30 / hari dari satu IP.
+  const ipHash = await sha256Hex("bug-report:" + ip + ":" + (env.SESSION_SECRET || "sangid"));
+  const recent = await first(env,
+    "SELECT COUNT(*) n FROM bug_reports WHERE ip_hash=? AND created_at>?", ipHash, now - 10 * 60e3);
+  const daily = await first(env,
+    "SELECT COUNT(*) n FROM bug_reports WHERE ip_hash=? AND created_at>?", ipHash, now - 24 * 3600e3);
+  if ((recent && recent.n >= 10) || (daily && daily.n >= 30))
+    throw err("terlalu_banyak_permintaan", "Terlalu banyak laporan, coba lagi nanti", 429);
+
+  const destination = (await getSetting(env, "bug_report_email")).trim();
+  // Jujur soal status: belum ada email tujuan = tersimpan saja; ada email
+  // tujuan tetapi layanan kirim belum terkonfigurasi = menunggu email.
+  let status = destination ? "queued_email" : "stored";
+  const id = newId("bug");
+  await run(env,
+    `INSERT INTO bug_reports (id,app,app_version,platform,error_message,error_stack,occurred_at,
+       user_note,image_name,image_mime,image_size,dedupe_hash,ip_hash,status,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, report.app, report.app_version, report.platform, report.error_message,
+    report.error_stack, report.occurred_at, report.user_note,
+    report.image ? report.image.name : null, report.image ? report.image.mime : null,
+    report.image ? report.image.size : null, dedupeHash, ipHash, status, now, now);
+  if (report.image) {
+    const data = report.image.data_base64;
+    for (let i = 0, idx = 0; i < data.length; i += 500_000, idx++)
+      await run(env, "INSERT INTO bug_report_image_chunks (report_id,idx,data) VALUES (?,?,?)",
+        id, idx, data.slice(i, i + 500_000));
+  }
+  // Kirim sungguhan hanya bila email tujuan DAN layanan kirim terkonfigurasi.
+  if (destination && bugSenderConfigured(env)) {
+    try {
+      await sendBugReportEmail(env, { id, ...report }, destination);
+      status = "emailed";
+      await run(env, "UPDATE bug_reports SET status='emailed',updated_at=? WHERE id=?", Date.now(), id);
+    } catch (e) {
+      // Gagal kirim bukan gagal lapor: laporan tetap tersimpan, status menunggu.
+      await run(env, "UPDATE bug_reports SET email_error=?,updated_at=? WHERE id=?",
+        String(e && e.message || "gagal kirim").slice(0, 300), Date.now(), id);
+    }
+  }
+  // Kontrak publik: hanya ok/report_id/delivery. Email tujuan tidak ikut.
+  return { ok: true, report_id: id, delivery: status === "stored" ? "stored" : "queued_email" };
+}
+
+function bugReportListView(r) {
+  return {
+    id: r.id, app: r.app, app_version: r.app_version, platform: r.platform,
+    error_message: r.error_message, occurred_at: r.occurred_at, user_note: r.user_note,
+    image: r.image_mime ? { name: r.image_name, mime: r.image_mime, size: r.image_size } : null,
+    status: r.status, email_error: r.email_error,
+    read_at: r.read_at, resolved_at: r.resolved_at,
+    created_at: r.created_at, updated_at: r.updated_at,
+  };
 }
 
 async function requireUser(req, env) {
@@ -236,10 +352,15 @@ async function handleMidtransWebhook(req, env) {
 
 export default {
   async fetch(req, env) {
-    const cors = corsHeaders(req, env);
-    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    // Laporan bug boleh dikirim dari origin aplikasi mana pun (tanpa login/
+    // kredensial); endpoint lain tetap allowlist CORS_ORIGINS.
+    const cors = path === "/bug-reports"
+      ? { "access-control-allow-origin": "*", "access-control-allow-methods": "POST,OPTIONS",
+          "access-control-allow-headers": "content-type" }
+      : corsHeaders(req, env);
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const ip = req.headers.get("cf-connecting-ip") || "local";
     try {
       // ---------- publik ----------
@@ -264,6 +385,10 @@ export default {
         };
         return json({ apps }, 200, cors);
       }
+
+      // ---------- laporan bug (publik, tanpa login) ----------
+      if (path === "/bug-reports" && req.method === "POST")
+        return json(await handleBugReport(req, env, ip), 201, cors);
 
       // ---------- auth Google ----------
       if (path === "/auth/google" && req.method === "POST") {
@@ -333,7 +458,11 @@ export default {
             if (row && row.monthly_price && s.billing === "monthly") mrr += row.monthly_price * s.n;
             if (row && row.monthly_price && s.billing === "yearly") mrr += Math.round((row.monthly_price * 10 * s.n) / 12);
           }
-          return json({ paid_orders: paid.n, revenue_total: paid.total, mrr_estimate: mrr, active_licenses: subs, founder_slots: slots }, 200, cors);
+          const bugUnread = await first(env, "SELECT COUNT(*) n FROM bug_reports WHERE read_at IS NULL AND resolved_at IS NULL");
+          const bugQueued = await first(env, "SELECT COUNT(*) n FROM bug_reports WHERE status='queued_email'");
+          return json({ paid_orders: paid.n, revenue_total: paid.total, mrr_estimate: mrr, active_licenses: subs, founder_slots: slots,
+            bug_reports_unread: bugUnread ? bugUnread.n : 0,
+            bug_reports_queued_email: bugQueued ? bugQueued.n : 0 }, 200, cors);
         }
         if (path === "/admin/customers" && req.method === "GET") {
           const q = "%" + (url.searchParams.get("q") || "") + "%";
@@ -394,6 +523,72 @@ export default {
             await run(env, "UPDATE promo_slots SET slot_limit=? WHERE app=?", limit, app);
           await audit(env, { event: "promo.updated", detail: b, actor: "admin:" + admin.email });
           return json({ ok: true }, 200, cors);
+        }
+
+        if (path === "/admin/settings" && req.method === "GET") {
+          const email = await getSetting(env, "bug_report_email");
+          return json({ settings: { bug_report_email: email }, bug_report_email: email,
+            email_delivery_configured: !!(email && bugSenderConfigured(env)),
+            sender_configured: bugSenderConfigured(env) }, 200, cors);
+        }
+        if (path === "/admin/settings" && req.method === "PUT") {
+          const b = await body(req);
+          const raw = b.bug_report_email ?? (b.settings && b.settings.bug_report_email);
+          if (raw === undefined) throw err("input_kurang", "Field wajib: bug_report_email");
+          const email = String(raw).trim();
+          if (email && !isValidEmail(email))
+            throw err("email_tidak_valid", "Format email laporan bug tidak valid");
+          await run(env,
+            `INSERT INTO settings (key,value,updated_at,updated_by) VALUES ('bug_report_email',?,?,?)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by`,
+            email, Date.now(), admin.email);
+          // Audit tanpa menyalin alamat emailnya.
+          await audit(env, { event: "settings.bug_report_email_updated",
+            detail: { has_email: !!email }, actor: "admin:" + admin.email });
+          return json({ ok: true, settings: { bug_report_email: email }, bug_report_email: email,
+            email_delivery_configured: !!(email && bugSenderConfigured(env)),
+            sender_configured: bugSenderConfigured(env) }, 200, cors);
+        }
+        if (path === "/admin/bug-reports" && req.method === "GET") {
+          const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 50) || 50));
+          const offset = Math.max(0, Number(url.searchParams.get("offset") || 0) || 0);
+          const where = [], args = [];
+          if (url.searchParams.get("app")) { where.push("app=?"); args.push(url.searchParams.get("app")); }
+          if (url.searchParams.get("status")) { where.push("status=?"); args.push(url.searchParams.get("status")); }
+          if (url.searchParams.get("unread") === "1") where.push("read_at IS NULL AND resolved_at IS NULL");
+          const rows = await all(env,
+            "SELECT * FROM bug_reports" + (where.length ? " WHERE " + where.join(" AND ") : "") +
+            " ORDER BY created_at DESC LIMIT ? OFFSET ?", ...args, limit, offset);
+          return json({ bug_reports: rows.map(bugReportListView) }, 200, cors);
+        }
+        const bugMatch = /^\/admin\/bug-reports\/([^/]+)$/.exec(path);
+        if (bugMatch && req.method === "GET") {
+          const r = await first(env, "SELECT * FROM bug_reports WHERE id=?", bugMatch[1]);
+          if (!r) throw err("laporan_tidak_ditemukan", "Laporan bug tidak ditemukan", 404);
+          let image = null;
+          if (r.image_mime) {
+            const chunks = await all(env,
+              "SELECT data FROM bug_report_image_chunks WHERE report_id=? ORDER BY idx", r.id);
+            image = { name: r.image_name, mime: r.image_mime, size: r.image_size,
+              data_base64: chunks.map((c) => c.data).join("") };
+          }
+          return json({ bug_report: { ...bugReportListView(r), error_stack: r.error_stack, image } }, 200, cors);
+        }
+        const bugAction = /^\/admin\/bug-reports\/([^/]+)\/(read|resolve)$/.exec(path);
+        if (bugAction && req.method === "POST") {
+          const r = await first(env, "SELECT id FROM bug_reports WHERE id=?", bugAction[1]);
+          if (!r) throw err("laporan_tidak_ditemukan", "Laporan bug tidak ditemukan", 404);
+          const b = await body(req).catch(() => ({}));
+          const nowMs = Date.now();
+          if (bugAction[2] === "read") {
+            const readAt = b.read === false ? null : nowMs;
+            await run(env, "UPDATE bug_reports SET read_at=?,updated_at=? WHERE id=?", readAt, nowMs, r.id);
+            return json({ ok: true, read_at: readAt }, 200, cors);
+          }
+          const resolvedAt = b.resolved === false ? null : nowMs;
+          await run(env, "UPDATE bug_reports SET resolved_at=?,read_at=COALESCE(read_at,?),updated_at=? WHERE id=?",
+            resolvedAt, resolvedAt, nowMs, r.id);
+          return json({ ok: true, resolved_at: resolvedAt }, 200, cors);
         }
         throw err("tidak_ditemukan", "Endpoint admin tidak ditemukan", 404);
       }
