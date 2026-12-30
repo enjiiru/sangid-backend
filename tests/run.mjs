@@ -196,9 +196,9 @@ check("perangkat 2 ditolak (Premium Catatan Ojol 1 device)", r.status === 403);
 
 // 11. Pembayaran gagal tidak mengubah lisensi
 r = await call("POST", "/orders", { token: andi2, body: { app: "vizelaizer", plan: "premium", billing: "lifetime" } });
-check("checkout VIZELAIZER Premium Founder 229rb", r.status === 201 && r.json.amount === 229000);
+check("checkout VIZELAIZER Premium promo 50rb", r.status === 201 && r.json.amount === 50000);
 const orderGagal = r.json.order_id;
-r = await webhook(orderGagal, 229000, "expire", { txId: "tx-gagal" });
+r = await webhook(orderGagal, 50000, "expire", { txId: "tx-gagal" });
 r = await call("GET", "/me/licenses", { token: andi2 });
 check("bayar gagal/kedaluwarsa tidak memberi lisensi", !r.json.licenses.some((l) => l.app === "vizelaizer"));
 

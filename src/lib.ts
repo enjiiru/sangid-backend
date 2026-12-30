@@ -27,7 +27,7 @@ export const CATALOG = {
     name: "VIZELAIZER", subscription: false, founderSlots: 100,
     plans: {
       standar: { lifetime: [0, 0], monthly: null, free: true },
-      premium: { lifetime: [229000, 349000], monthly: null },
+      premium: { lifetime: [50000, 100000], monthly: null },
     },
   },
   vizel: {
@@ -69,19 +69,19 @@ export function featuresFor(app, plan) {
   const rank = PLAN_RANK[plan] || 0;
   const base = {
     vizel: ["editor", "impor-lagu", "template-dasar", "caption-manual", "sinkron-ketuk", "preset-kinetik-dasar", "ekspor-720p"],
-    vizelaizer: ["pemutar-lokal", "playlist", "cover-metadata", "overlay-lirik", "visualizer-dasar", "filter-dasar"],
+    vizelaizer: ["pemutar-lokal", "playlist", "cover-metadata", "overlay-lirik", "lirik-tertanam", "visualizer-dasar", "filter-lengkap", "filter-artis-satu", "pindai-folder", "playlist-folder-otomatis", "menu-tekan-lama", "multi-seleksi", "notifikasi", "backdrop-cahaya", "reset-folder"],
     "catatan-ojol": ["catat-manual", "voice-1-order", "target-harian", "ringkasan", "ekspor-csv"],
     gencumasi: ["generate-ide-storyboard", "gaya-di-dunia-ini", "caption-outline", "narator-dasar", "ekspor-720p-watermark"],
   }[app] || [];
   const pro = {
     vizel: ["ekspor-1080p", "proyek-tanpa-batas", "semua-preset-kinetik", "karaoke", "warna-per-kata", "konversi-caption", "deteksi-drum-lengkap", "autosave"],
-    vizelaizer: ["pindai-folder", "playlist-folder-otomatis", "filter-lengkap", "multi-artis", "notifikasi", "lirik-tertanam", "kinetic-typography", "backdrop", "reset-folder"],
+    vizelaizer: [],
     "catatan-ojol": ["voice-multi-order", "batalkan-terakhir", "cod-otomatis", "widget-mic", "kategori-lengkap", "kpi-grafik", "impor-csv", "laporan-pdf"],
     gencumasi: ["semua-gaya-narator", "transisi-bervariasi", "animasi-mulut", "buat-series", "jadwal-konten", "ekspor-1080p"],
   }[app] || [];
   const premium = {
     vizel: ["ekspor-4k", "batch-render", "brand-kit", "backup-file", "early-access", "dukungan-prioritas"],
-    vizelaizer: ["kualitas-visual-maksimal", "preset-visual-kustom", "backup-file", "early-access", "dukungan-prioritas"],
+    vizelaizer: ["multi-artis", "kinetic-typography", "backdrop-lighting-abstrak", "kualitas-visual-maksimal", "preset-visual-kustom", "backup-file", "early-access", "dukungan-prioritas"],
     "catatan-ojol": ["backup-file", "banyak-kendaraan-platform", "pengingat-servis", "laporan-tahunan", "analisis-jam-area", "dukungan-prioritas"],
     gencumasi: ["karakter-tetap", "brand-kit", "berbagi-tim-file", "backup-file", "antrean-prioritas", "early-access", "dukungan-prioritas"],
   }[app] || [];

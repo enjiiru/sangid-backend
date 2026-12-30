@@ -158,7 +158,7 @@ INSERT INTO plans (app, plan, lifetime_founder_price, lifetime_normal_price, mon
   ('catatan-ojol','standar', 0, 0, NULL),
   ('catatan-ojol','premium', 349000, 499000, NULL),
   ('vizelaizer','standar', 0, 0, NULL),
-  ('vizelaizer','premium', 229000, 349000, NULL),
+  ('vizelaizer','premium', 50000, 100000, NULL),
   ('vizel','standar', NULL, NULL, 39000),
   ('vizel','pro', NULL, NULL, 79000),
   ('vizel','premium', NULL, NULL, 129000),
